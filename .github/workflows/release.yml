@@ -5,6 +5,11 @@ on:
     branches:
       - main
 
+# Trusted publishing: npm authenticates via GitHub OIDC, no npm token needed.
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -12,20 +17,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Node 24 ships npm 11.x (trusted publishing requires npm >= 11.5.1)
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Clean install
+      - name: Check if this version is already on npm
+        id: check
         run: |
-          rm -rf node_modules package-lock.json
-          npm install --legacy-peer-deps
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already published, skipping."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$NAME@$VERSION is not published yet."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install
+        if: steps.check.outputs.publish == 'true'
+        run: npm ci
 
       - name: Build
+        if: steps.check.outputs.publish == 'true'
         run: npm run build
 
+      # prepublishOnly also runs the build (kept for manual publishes);
+      # access comes from publishConfig in package.json
       - name: Publish
-        run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN_LINEICONREACT }}
+        if: steps.check.outputs.publish == 'true'
+        run: npm publish
